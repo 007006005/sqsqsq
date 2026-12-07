@@ -7,7 +7,7 @@ const RENDER_BASE_URL = 'https://sqsqsq-t714.onrender.com/';
 const DEFAULT_RENDER_HTTP = 'https://sqsqsq-t714.onrender.com';
 const DEFAULT_RENDER_WS = 'wss://sqsqsq-t714.onrender.com';
 const allowedWsPaths = new Set(['/', '/ws']);
- 
+
 const CONFIG = {
   panelTitle: 'ZeroTheLegend Bot Backend Panel (Render)',
   renderBaseUrl: RENDER_BASE_URL,
@@ -15,12 +15,13 @@ const CONFIG = {
   wsEndpoint: DEFAULT_RENDER_WS,
   defaultBotName: 'ZeroTheLegend',
   defaultBotCount: 5,
-  maxBots: 500,
+  maxBots: 50,
   defaultAiMode: 'follow',
   botSpawnDelayMs: 1200,
   reconnectDelayMs: 12000,
   rateLimitBackoffMs: 20000,
-  maxConsecutive1006: 3
+  maxConsecutive1006: 3,
+  unofficialMax1006: 5
 };
 
 function sendJson(response, statusCode, payload) {
@@ -57,7 +58,7 @@ function isOfficialAgarioArena(targetServerUrl) {
 }
 
 class BotWorker {
-  constructor(id, targetServerUrl, botName, reconnectDelayMs, rateLimitBackoffMs, maxConsecutive1006, onStatsChange, onExhausted) {
+  constructor(id, targetServerUrl, botName, reconnectDelayMs, rateLimitBackoffMs, maxConsecutive1006, onStatsChange, onExhausted, unofficialMax1006 = 5) {
     this.id = id;
     this.targetServerUrl = targetServerUrl;
     this.baseName = botName;
@@ -65,6 +66,7 @@ class BotWorker {
     this.reconnectDelayMs = reconnectDelayMs;
     this.rateLimitBackoffMs = rateLimitBackoffMs;
     this.maxConsecutive1006 = maxConsecutive1006;
+    this.unofficialMax1006 = unofficialMax1006;
     this.onStatsChange = onStatsChange;
     this.onExhausted = onExhausted;
     this.connected = false;
@@ -159,13 +161,14 @@ class BotWorker {
 
         if (effectiveCode === 1006) {
           this.consecutive1006 += 1;
-          const limitForHost = isOfficialAgarioArena(this.targetServerUrl) ? 1 : this.maxConsecutive1006;
+          const isOfficial = isOfficialAgarioArena(this.targetServerUrl);
+          const limitForHost = isOfficial ? 1 : (this.unofficialMax1006 || this.maxConsecutive1006);
           if (this.consecutive1006 >= limitForHost) {
             this.exhausted = true;
-            this.lastError = isOfficialAgarioArena(this.targetServerUrl)
+            this.lastError = isOfficial
               ? 'Stop immediato (1006): arena ufficiale Agar.io richiede sessione/token client'
-              : `Stop automatico dopo ${this.consecutive1006} chiusure 1006 su ${this.targetServerUrl}`;
-            console.warn(`[BotWorker #${this.id}] Raggiunte ${this.consecutive1006} chiusure 1006 (limite ${limitForHost}): stop riconnessioni automatiche.`);
+              : `Stop automatico dopo ${this.consecutive1006}/${limitForHost} chiusure 1006 su server non ufficiale (${this.targetServerUrl})`;
+            console.warn(`[BotWorker #${this.id}] Raggiunte ${this.consecutive1006} chiusure 1006 (limite ${limitForHost}, ufficiale=${isOfficial}): stop riconnessioni automatiche.`);
             if (typeof this.onStatsChange === 'function') this.onStatsChange();
             if (typeof this.onExhausted === 'function') this.onExhausted(this);
             return;
@@ -355,7 +358,8 @@ class BotPoolSession {
         },
         () => {
           this.handleWorkerExhausted();
-        }
+        },
+        CONFIG.unofficialMax1006
       );
       this.bots.push(bot);
       const timer = setTimeout(() => {
@@ -430,6 +434,7 @@ class BotPoolSession {
       exhaustedCount,
       autoStopped1006: this.autoStopped1006,
       maxConsecutive1006: CONFIG.maxConsecutive1006,
+      unofficialMax1006: CONFIG.unofficialMax1006,
       maxBots: CONFIG.maxBots,
       aiMode: this.aiMode,
       syncedServerUrl: this.syncedServerUrl,
@@ -474,6 +479,7 @@ const server = http.createServer((request, response) => {
       botSpawnDelayMs: CONFIG.botSpawnDelayMs,
       rateLimitBackoffMs: CONFIG.rateLimitBackoffMs,
       maxConsecutive1006: CONFIG.maxConsecutive1006,
+      unofficialMax1006: CONFIG.unofficialMax1006,
       activeClients: activeSessions.size,
       activeBots: getTotalBotsCount()
     });
