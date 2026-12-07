@@ -1,7 +1,7 @@
 import http from 'node:http';
 import { WebSocketServer } from 'ws';
 
-const port = Number(process.env.PORT || 802);
+const port = Number(process.env.PORT || 80);
 const allowedWsPaths = new Set(['/', '/ws']);
 
 const server = http.createServer((request, response) => {
