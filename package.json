@@ -1,8 +1,8 @@
 {
   "name": "zero-legend-render",
-  "version": "2.7.0",
+  "version": "2.8.0",
   "type": "module",
-  "description": "Backend Node.js, HTTP handler e HUD controller ZeroTheLegend configurati su Render (https://sqsqsq-t714.onrender.com/ e wss://sqsqsq-t714.onrender.com) con stop automatico dopo N chiusure 1006 consecutive e reset automatico al cambio server/riavvio",
+  "description": "Backend Node.js, HTTP handler e HUD controller ZeroTheLegend configurati su Render (https://sqsqsq-t714.onrender.com/ e wss://sqsqsq-t714.onrender.com) con sincronizzazione automatica immediata del server di gioco al backend",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"

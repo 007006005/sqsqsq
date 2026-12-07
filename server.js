@@ -271,12 +271,34 @@ class BotPoolSession {
     this.bots = [];
     this.spawnTimers = [];
     this.targetServerUrl = '';
+    this.syncedServerUrl = '';
     this.botName = CONFIG.defaultBotName;
     this.aiMode = CONFIG.defaultAiMode;
     this.onUpdate = onUpdate;
     this.lastTargetX = 0;
     this.lastTargetY = 0;
     this.autoStopped1006 = false;
+  }
+
+  syncServer(serverUrl, pageUrl = '') {
+    const cleanUrl = String(serverUrl || '').trim();
+    if (!cleanUrl || !/^wss?:\/\//i.test(cleanUrl)) return;
+
+    const changed = this.syncedServerUrl && this.syncedServerUrl !== cleanUrl;
+    this.syncedServerUrl = cleanUrl;
+    if (!this.targetServerUrl) {
+      this.targetServerUrl = cleanUrl;
+    }
+
+    if (changed && this.bots.length > 0) {
+      console.log(`[BotPoolSession] Cambio server rilevato (${this.syncedServerUrl}): arresto pool precedente.`);
+      this.stopBots();
+      this.syncedServerUrl = cleanUrl;
+      this.targetServerUrl = cleanUrl;
+    }
+
+    console.log(`[BotPoolSession] Server sincronizzato: ${cleanUrl}${pageUrl ? ` (page: ${pageUrl})` : ''}`);
+    if (typeof this.onUpdate === 'function') this.onUpdate();
   }
 
   clearSpawnTimers() {
@@ -299,7 +321,11 @@ class BotPoolSession {
     this.stopBots();
     this.autoStopped1006 = false;
     const safeCount = Math.max(1, Math.min(CONFIG.maxBots, Number(count) || CONFIG.defaultBotCount));
-    this.targetServerUrl = String(targetServerUrl || '').trim();
+    const resolvedUrl = String(targetServerUrl || this.syncedServerUrl || '').trim();
+    this.targetServerUrl = resolvedUrl;
+    if (resolvedUrl) {
+      this.syncedServerUrl = resolvedUrl;
+    }
     this.botName = String(botName || CONFIG.defaultBotName).trim().slice(0, 15) || CONFIG.defaultBotName;
 
     console.log(`[BotPoolSession] Avvio graduale ${safeCount} bot ("${this.botName}") ogni ${CONFIG.botSpawnDelayMs}ms verso ${this.targetServerUrl}`);
@@ -394,6 +420,7 @@ class BotPoolSession {
       maxConsecutive1006: CONFIG.maxConsecutive1006,
       maxBots: CONFIG.maxBots,
       aiMode: this.aiMode,
+      syncedServerUrl: this.syncedServerUrl,
       targetServerUrl: this.targetServerUrl,
       lastError: lastErrorBot ? lastErrorBot.lastError : ''
     };
@@ -510,6 +537,9 @@ wss.on('connection', (ws, request) => {
     }
 
     switch (msg.type) {
+      case 'sync_server':
+        session.syncServer(msg.serverUrl, msg.pageUrl);
+        break;
       case 'start':
         session.startBots(msg.count, msg.serverUrl, msg.botName);
         break;
