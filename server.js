@@ -47,6 +47,15 @@ function buildSpawnPacket(nickname) {
   return packet;
 }
 
+function isOfficialAgarioArena(targetServerUrl) {
+  try {
+    const parsed = new URL(targetServerUrl);
+    return parsed.hostname.includes('agario.miniclippt.com') || parsed.hostname.endsWith('.agar.io');
+  } catch (_) {
+    return false;
+  }
+}
+
 class BotWorker {
   constructor(id, targetServerUrl, botName, reconnectDelayMs, rateLimitBackoffMs, maxConsecutive1006, onStatsChange, onExhausted) {
     this.id = id;
@@ -150,16 +159,19 @@ class BotWorker {
 
         if (effectiveCode === 1006) {
           this.consecutive1006 += 1;
-          if (this.consecutive1006 >= this.maxConsecutive1006) {
+          const limitForHost = isOfficialAgarioArena(this.targetServerUrl) ? 1 : this.maxConsecutive1006;
+          if (this.consecutive1006 >= limitForHost) {
             this.exhausted = true;
-            this.lastError = `Stop automatico dopo ${this.consecutive1006} chiusure 1006 su ${this.targetServerUrl}`;
-            console.warn(`[BotWorker #${this.id}] Raggiunte ${this.consecutive1006} chiusure 1006 consecutive: stop riconnessioni automatiche.`);
+            this.lastError = isOfficialAgarioArena(this.targetServerUrl)
+              ? 'Stop immediato (1006): arena ufficiale Agar.io richiede sessione/token client'
+              : `Stop automatico dopo ${this.consecutive1006} chiusure 1006 su ${this.targetServerUrl}`;
+            console.warn(`[BotWorker #${this.id}] Raggiunte ${this.consecutive1006} chiusure 1006 (limite ${limitForHost}): stop riconnessioni automatiche.`);
             if (typeof this.onStatsChange === 'function') this.onStatsChange();
             if (typeof this.onExhausted === 'function') this.onExhausted(this);
             return;
           }
           if (!this.lastError) {
-            this.lastError = `Chiuso (1006) [${this.consecutive1006}/${this.maxConsecutive1006}] prima di aprire la sessione`;
+            this.lastError = `Chiuso (1006) [${this.consecutive1006}/${limitForHost}] prima di aprire la sessione`;
           }
         } else {
           this.consecutive1006 = 0;
@@ -312,7 +324,7 @@ class BotPoolSession {
     if (this.bots.length > 0 && this.bots.every((b) => b.exhausted)) {
       this.autoStopped1006 = true;
       this.clearSpawnTimers();
-      console.log(`[BotPoolSession] Tutti i ${this.bots.length} bot hanno raggiunto il limite di ${CONFIG.maxConsecutive1006} chiusure 1006: loop fermato automaticamente.`);
+      console.log(`[BotPoolSession] Tutti i ${this.bots.length} bot hanno raggiunto il limite 1006: loop fermato automaticamente.`);
       if (typeof this.onUpdate === 'function') this.onUpdate();
     }
   }
