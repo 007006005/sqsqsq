@@ -3,12 +3,14 @@ import WebSocket, { WebSocketServer } from 'ws';
 
 const PORT = Number(process.env.PORT || 10000);
 const HOST = '0.0.0.0';
+const RENDER_BASE_URL = 'https://sqsqsq-t714.onrender.com/';
 const DEFAULT_RENDER_HTTP = 'https://sqsqsq-t714.onrender.com';
 const DEFAULT_RENDER_WS = 'wss://sqsqsq-t714.onrender.com';
 const allowedWsPaths = new Set(['/', '/ws']);
 
 const CONFIG = {
   panelTitle: 'ZeroTheLegend Bot Backend Panel (Render)',
+  renderBaseUrl: RENDER_BASE_URL,
   httpEndpoint: DEFAULT_RENDER_HTTP,
   wsEndpoint: DEFAULT_RENDER_WS,
   defaultBotName: 'ZeroTheLegend',
@@ -30,55 +32,117 @@ function sendJson(response, statusCode, payload) {
   response.end(JSON.stringify(payload));
 }
 
+function buildSpawnPacket(nickname) {
+  const cleanName = String(nickname || CONFIG.defaultBotName).trim().slice(0, 15) || CONFIG.defaultBotName;
+  const nameBytes = Buffer.from(cleanName, 'utf8');
+  const utf16Bytes = Buffer.alloc(nameBytes.length * 2 + 2);
+  for (let i = 0; i < cleanName.length; i++) {
+    utf16Bytes.writeUInt16LE(cleanName.charCodeAt(i), i * 2);
+  }
+  const packet = Buffer.alloc(1 + utf16Bytes.length);
+  packet.writeUInt8(0x00, 0);
+  utf16Bytes.copy(packet, 1);
+  return packet;
+}
+
 class BotWorker {
-  constructor(id, targetServerUrl, botName, reconnectDelayMs) {
+  constructor(id, targetServerUrl, botName, reconnectDelayMs, onStatsChange) {
     this.id = id;
     this.targetServerUrl = targetServerUrl;
+    this.baseName = botName;
     this.botName = `${botName} #${id}`;
     this.reconnectDelayMs = reconnectDelayMs;
+    this.onStatsChange = onStatsChange;
     this.connected = false;
-    this.alive = false;
+    this.spawned = false;
+    this.lastError = '';
     this.gameWs = null;
     this.reconnectTimer = null;
+    this.destroyed = false;
   }
 
   connect() {
-    if (!this.targetServerUrl) return;
+    if (this.destroyed || !this.targetServerUrl) return;
 
     try {
+      let targetOrigin = 'https://agar.io';
+      try {
+        const parsed = new URL(this.targetServerUrl);
+        if (parsed.hostname.includes('delt.io') || parsed.hostname.includes('delta')) {
+          targetOrigin = 'https://delt.io';
+        } else if (parsed.hostname.includes('master-elettroerosioni.it')) {
+          targetOrigin = 'https://legend.master-elettroerosioni.it';
+        }
+      } catch (_) {}
+
       this.gameWs = new WebSocket(this.targetServerUrl, {
-        origin: 'https://agar.io',
+        origin: targetOrigin,
         headers: {
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
         }
       });
       this.gameWs.binaryType = 'arraybuffer';
 
       this.gameWs.on('open', () => {
         this.connected = true;
-        this.alive = true;
+        this.lastError = '';
+        try {
+          const hello = Buffer.alloc(5);
+          hello.writeUInt8(0xfe, 0);
+          hello.writeUInt32LE(5, 1);
+          this.gameWs.send(hello);
+
+          const key = Buffer.alloc(5);
+          key.writeUInt8(0xff, 0);
+          key.writeUInt32LE(154669603, 1);
+          this.gameWs.send(key);
+
+          this.gameWs.send(buildSpawnPacket(this.botName));
+          this.spawned = true;
+        } catch (err) {
+          this.lastError = err?.message || 'spawn_send_error';
+        }
+        if (typeof this.onStatsChange === 'function') this.onStatsChange();
       });
 
-      this.gameWs.on('close', () => {
+      this.gameWs.on('close', (code, reason) => {
+        const reasonStr = reason ? reason.toString() : '';
+        console.log(`[BotWorker #${this.id}] Chiuso (${code}) ${reasonStr} su ${this.targetServerUrl}`);
         this.connected = false;
-        this.alive = false;
+        this.spawned = false;
+        if (typeof this.onStatsChange === 'function') this.onStatsChange();
         this.scheduleReconnect();
       });
 
-      this.gameWs.on('error', () => {
+      this.gameWs.on('error', (error) => {
+        this.lastError = error?.message || 'ws_error';
+        console.warn(`[BotWorker #${this.id}] Errore socket su ${this.targetServerUrl}:`, this.lastError);
         this.connected = false;
-        this.alive = false;
+        this.spawned = false;
+        if (typeof this.onStatsChange === 'function') this.onStatsChange();
       });
-    } catch (_) {
+    } catch (error) {
+      this.lastError = error?.message || 'init_error';
       this.connected = false;
+      this.spawned = false;
+      if (typeof this.onStatsChange === 'function') this.onStatsChange();
       this.scheduleReconnect();
     }
   }
 
+  respawn() {
+    if (!this.connected || !this.gameWs || this.gameWs.readyState !== WebSocket.OPEN) return;
+    try {
+      this.gameWs.send(buildSpawnPacket(this.botName));
+      this.spawned = true;
+    } catch (_) {}
+  }
+
   scheduleReconnect() {
+    if (this.destroyed || !this.targetServerUrl) return;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.reconnectTimer = setTimeout(() => {
-      if (this.targetServerUrl) this.connect();
+      if (!this.destroyed && this.targetServerUrl) this.connect();
     }, this.reconnectDelayMs);
   }
 
@@ -103,38 +167,52 @@ class BotWorker {
   }
 
   destroy() {
+    this.destroyed = true;
     this.targetServerUrl = null;
-    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
     if (this.gameWs) {
       try {
+        this.gameWs.removeAllListeners();
         this.gameWs.close();
       } catch (_) {}
       this.gameWs = null;
     }
     this.connected = false;
-    this.alive = false;
+    this.spawned = false;
   }
 }
 
 class BotPoolSession {
-  constructor() {
+  constructor(onUpdate) {
     this.bots = [];
     this.targetServerUrl = '';
     this.botName = CONFIG.defaultBotName;
     this.aiMode = CONFIG.defaultAiMode;
+    this.onUpdate = onUpdate;
+    this.lastTargetX = 0;
+    this.lastTargetY = 0;
   }
 
   startBots(count, targetServerUrl, botName) {
     this.stopBots();
     const safeCount = Math.max(1, Math.min(CONFIG.maxBots, Number(count) || CONFIG.defaultBotCount));
-    this.targetServerUrl = targetServerUrl;
-    this.botName = (botName || CONFIG.defaultBotName).slice(0, 15);
+    this.targetServerUrl = String(targetServerUrl || '').trim();
+    this.botName = String(botName || CONFIG.defaultBotName).trim().slice(0, 15) || CONFIG.defaultBotName;
+
+    console.log(`[BotPoolSession] Avvio ${safeCount} bot ("${this.botName}") verso ${this.targetServerUrl}`);
 
     for (let i = 1; i <= safeCount; i++) {
-      const bot = new BotWorker(i, this.targetServerUrl, this.botName, CONFIG.reconnectDelayMs);
+      const bot = new BotWorker(i, this.targetServerUrl, this.botName, CONFIG.reconnectDelayMs, () => {
+        if (typeof this.onUpdate === 'function') this.onUpdate();
+      });
       this.bots.push(bot);
       setTimeout(() => bot.connect(), i * CONFIG.botSpawnDelayMs);
     }
+
+    if (typeof this.onUpdate === 'function') this.onUpdate();
   }
 
   stopBots() {
@@ -142,12 +220,23 @@ class BotPoolSession {
       bot.destroy();
     }
     this.bots = [];
+    if (typeof this.onUpdate === 'function') this.onUpdate();
   }
 
   updateTarget(x, y) {
+    this.lastTargetX = x;
+    this.lastTargetY = y;
     if (this.aiMode === 'hold') return;
-    for (const bot of this.bots) {
-      bot.moveTo(x, y);
+
+    for (let i = 0; i < this.bots.length; i++) {
+      const bot = this.bots[i];
+      if (this.aiMode === 'collect') {
+        const angle = (i / Math.max(1, this.bots.length)) * Math.PI * 2;
+        const radius = 260;
+        bot.moveTo(x + Math.cos(angle) * radius, y + Math.sin(angle) * radius);
+      } else {
+        bot.moveTo(x, y);
+      }
     }
   }
 
@@ -163,14 +252,25 @@ class BotPoolSession {
     }
   }
 
+  triggerRespawnAll() {
+    for (const bot of this.bots) {
+      bot.respawn();
+    }
+  }
+
   getStats() {
     const total = this.bots.length;
     const connected = this.bots.filter((b) => b.connected).length;
+    const spawned = this.bots.filter((b) => b.spawned).length;
+    const lastErrorBot = this.bots.find((b) => b.lastError);
     return {
       total,
       connected,
+      spawned,
+      maxBots: CONFIG.maxBots,
       aiMode: this.aiMode,
-      targetServerUrl: this.targetServerUrl
+      targetServerUrl: this.targetServerUrl,
+      lastError: lastErrorBot ? lastErrorBot.lastError : ''
     };
   }
 }
@@ -196,15 +296,17 @@ const server = http.createServer((request, response) => {
     return;
   }
 
-  const url = new URL(request.url || '/', CONFIG.httpEndpoint);
+  const url = new URL(request.url || '/', RENDER_BASE_URL);
 
   if (request.method === 'GET' && (url.pathname === '/' || url.pathname === '/health' || url.pathname === '/status')) {
     sendJson(response, 200, {
       ok: true,
       service: 'zerothelegend-render-backend',
+      renderUrl: RENDER_BASE_URL,
       endpoint: CONFIG.httpEndpoint,
       wsEndpoint: CONFIG.wsEndpoint,
       path: url.pathname,
+      maxBots: CONFIG.maxBots,
       activeClients: activeSessions.size,
       activeBots: getTotalBotsCount()
     });
@@ -222,6 +324,7 @@ const server = http.createServer((request, response) => {
   sendJson(response, 404, {
     ok: false,
     error: 'Not found',
+    renderUrl: RENDER_BASE_URL,
     endpoint: CONFIG.httpEndpoint,
     path: url.pathname
   });
@@ -230,7 +333,7 @@ const server = http.createServer((request, response) => {
 const wss = new WebSocketServer({ noServer: true });
 
 server.on('upgrade', (request, socket, head) => {
-  const url = new URL(request.url || '/', CONFIG.httpEndpoint);
+  const url = new URL(request.url || '/', RENDER_BASE_URL);
   if (!allowedWsPaths.has(url.pathname)) {
     socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
     socket.destroy();
@@ -243,31 +346,32 @@ server.on('upgrade', (request, socket, head) => {
 });
 
 wss.on('connection', (ws, request) => {
-  const session = new BotPoolSession();
-  activeSessions.add(session);
-
-  const pathName = new URL(request?.url || '/', CONFIG.httpEndpoint).pathname;
-
-  ws.send(JSON.stringify({
-    type: 'ready',
-    path: pathName,
-    service: 'zerothelegend-render-backend',
-    endpoint: CONFIG.wsEndpoint
-  }));
-
-  ws.send(JSON.stringify({
-    type: 'stats',
-    payload: session.getStats()
-  }));
-
-  const statusInterval = setInterval(() => {
+  const pushStats = () => {
     if (ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({
         type: 'stats',
         payload: session.getStats()
       }));
     }
-  }, 1000);
+  };
+
+  const session = new BotPoolSession(pushStats);
+  activeSessions.add(session);
+
+  const pathName = new URL(request?.url || '/', RENDER_BASE_URL).pathname;
+
+  ws.send(JSON.stringify({
+    type: 'ready',
+    path: pathName,
+    service: 'zerothelegend-render-backend',
+    renderUrl: RENDER_BASE_URL,
+    endpoint: CONFIG.wsEndpoint,
+    maxBots: CONFIG.maxBots
+  }));
+
+  pushStats();
+
+  const statusInterval = setInterval(pushStats, 1000);
 
   ws.on('message', (raw) => {
     let msg;
@@ -284,6 +388,9 @@ wss.on('connection', (ws, request) => {
       case 'stop':
         session.stopBots();
         break;
+      case 'respawn':
+        session.triggerRespawnAll();
+        break;
       case 'target':
         if (typeof msg.x === 'number' && typeof msg.y === 'number') {
           session.updateTarget(msg.x, msg.y);
@@ -298,6 +405,7 @@ wss.on('connection', (ws, request) => {
       case 'mode':
         if (['follow', 'collect', 'hold'].includes(msg.mode)) {
           session.aiMode = msg.mode;
+          pushStats();
         }
         break;
     }
@@ -315,5 +423,5 @@ server.on('error', (error) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`[ZeroTheLegend Render Backend] Attivo su ${DEFAULT_RENDER_HTTP} (${DEFAULT_RENDER_WS}) porta ${PORT}`);
+  console.log(`[ZeroTheLegend Render Backend] Attivo su ${RENDER_BASE_URL} (${DEFAULT_RENDER_WS}) porta ${PORT}`);
 });
