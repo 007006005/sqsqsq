@@ -1,11 +1,12 @@
-# ZeroTheLegend Render Package (v2.0.0)
+# ZeroTheLegend Render Clean Package (v2.2.0)
 
-Tutti i file sono configurati su **https://sqsqsq-t714.onrender.com** e **wss://sqsqsq-t714.onrender.com**, senza riferimenti a `localhost` o `127.0.0.1`.
+Archivio privo della cartella `search` e configurato su **https://sqsqsq-t714.onrender.com** e **wss://sqsqsq-t714.onrender.com**.
 
-## Contenuto dell'archivio
-- `package.json`
+## File inclusi
+- `package.json` (`"main": "server.js"`, `"start": "node server.js"`)
 - `config.json`
-- `server.js`
-- `search/http.js`
+- `server.js` (autonomo, nessun import da `search/`)
+- `src/HttpServer.js` (autonomo, nessun import da `search/`)
+- `src/http.js` (helper autonomo in `src/`)
 - `zerothelegend-bot-hud.user.js`
 - `README.md`

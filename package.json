@@ -1,11 +1,11 @@
 {
   "name": "zero-legend-render",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "type": "module",
-  "description": "Backend Node.js, HTTP handler e HUD controller ZeroTheLegend configurati su Render (wss://sqsqsq-t714.onrender.com)",
-  "main": "src/server.js",
+  "description": "Backend Node.js, HTTP handler e HUD controller ZeroTheLegend configurati su Render (wss://sqsqsq-t714.onrender.com) senza cartella search",
+  "main": "server.js",
   "scripts": {
-    "start": "node src/server.js"
+    "start": "node server.js"
   },
   "dependencies": {
     "ws": "^8.18.0"
