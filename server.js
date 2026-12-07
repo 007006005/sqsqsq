@@ -15,7 +15,7 @@ const CONFIG = {
   wsEndpoint: DEFAULT_RENDER_WS,
   defaultBotName: 'ZeroTheLegend',
   defaultBotCount: 5,
-  maxBots: 50,
+  maxBots: 500,
   defaultAiMode: 'follow',
   botSpawnDelayMs: 1200,
   reconnectDelayMs: 12000,
