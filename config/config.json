@@ -1,0 +1,9 @@
+{
+  "websocket": {
+    "endpoints": [
+      "ws://127.0.0.1:802/ws"
+    ],
+    "connectTimeoutMs": 5000,
+    "maxAttemptsPerEndpoint": 2
+  }
+}
