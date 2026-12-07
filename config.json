@@ -15,6 +15,7 @@
   "reconnectDelayMs": 12000,
   "rateLimitBackoffMs": 20000,
   "maxConsecutive1006": 3,
+  "unofficialMax1006": 5,
   "hotkeys": {
     "split": "KeyE",
     "eject": "KeyR",
