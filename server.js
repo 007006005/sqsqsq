@@ -1,11 +1,31 @@
 import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import WebSocket, { WebSocketServer } from 'ws';
-import {
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+async function loadHttpModule() {
+  const candidates = [
+    path.resolve(__dirname, 'search', 'http.js'),
+    path.resolve(__dirname, '..', 'search', 'http.js')
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return import(`file://${candidate}`);
+    }
+  }
+  return import('./search/http.js');
+}
+
+const {
   DEFAULT_RENDER_HTTP,
   DEFAULT_RENDER_WS,
   handleHttpRequest,
   loadRemoteConfig
-} from './search/http.js';
+} = await loadHttpModule();
 
 const PORT = Number(process.env.PORT || 10000);
 const HOST = '0.0.0.0';
