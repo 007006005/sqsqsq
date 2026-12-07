@@ -1,8 +1,8 @@
 {
-  "panelTitle": "ZeroTheLegend Bot Backend Panel (Render)",
-  "renderBaseUrl": "https://sqsqsq-t714.onrender.com/",
-  "httpEndpoint": "https://sqsqsq-t714.onrender.com",
-  "wsEndpoint": "wss://sqsqsq-t714.onrender.com",
+  "panelTitle": "ZeroTheLegend Bot Backend Panel (Local)",
+  "renderBaseUrl": "http://localhost:80/",
+  "httpEndpoint": "http://localhost:80",
+  "wsEndpoint": "ws://localhost:80",
   "allowedWsPaths": [
     "/",
     "/ws"
