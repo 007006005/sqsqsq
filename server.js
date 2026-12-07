@@ -1,34 +1,34 @@
 import http from 'node:http';
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import WebSocket, { WebSocketServer } from 'ws';
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
-async function loadHttpModule() {
-  const candidates = [
-    path.resolve(__dirname, 'search', 'http.js'),
-    path.resolve(__dirname, '..', 'search', 'http.js')
-  ];
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) {
-      return import(`file://${candidate}`);
-    }
-  }
-  return import('./search/http.js');
-}
-
-const {
-  DEFAULT_RENDER_HTTP,
-  DEFAULT_RENDER_WS,
-  handleHttpRequest,
-  loadRemoteConfig
-} = await loadHttpModule();
 
 const PORT = Number(process.env.PORT || 10000);
 const HOST = '0.0.0.0';
+const DEFAULT_RENDER_HTTP = 'https://sqsqsq-t714.onrender.com';
+const DEFAULT_RENDER_WS = 'wss://sqsqsq-t714.onrender.com';
+const allowedWsPaths = new Set(['/', '/ws']);
+
+const CONFIG = {
+  panelTitle: 'ZeroTheLegend Bot Backend Panel (Render)',
+  httpEndpoint: DEFAULT_RENDER_HTTP,
+  wsEndpoint: DEFAULT_RENDER_WS,
+  defaultBotName: 'ZeroTheLegend',
+  defaultBotCount: 15,
+  maxBots: 50,
+  defaultAiMode: 'follow',
+  botSpawnDelayMs: 120,
+  reconnectDelayMs: 3000
+};
+
+function sendJson(response, statusCode, payload) {
+  response.writeHead(statusCode, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type'
+  });
+  response.end(JSON.stringify(payload));
+}
 
 class BotWorker {
   constructor(id, targetServerUrl, botName, reconnectDelayMs) {
@@ -39,7 +39,6 @@ class BotWorker {
     this.connected = false;
     this.alive = false;
     this.gameWs = null;
-    this.lastTarget = { x: 0, y: 0 };
     this.reconnectTimer = null;
   }
 
@@ -58,10 +57,6 @@ class BotWorker {
       this.gameWs.on('open', () => {
         this.connected = true;
         this.alive = true;
-      });
-
-      this.gameWs.on('message', (data) => {
-        this.handleGamePacket(data);
       });
 
       this.gameWs.on('close', () => {
@@ -87,14 +82,8 @@ class BotWorker {
     }, this.reconnectDelayMs);
   }
 
-  handleGamePacket(buffer) {
-    void buffer;
-  }
-
   moveTo(x, y) {
-    this.lastTarget = { x, y };
     if (!this.connected || !this.gameWs || this.gameWs.readyState !== WebSocket.OPEN) return;
-
     const packet = Buffer.alloc(13);
     packet.writeUInt8(16, 0);
     packet.writeInt32LE(Math.round(x), 1);
@@ -129,28 +118,22 @@ class BotWorker {
 
 class BotPoolSession {
   constructor() {
-    const cfg = loadRemoteConfig();
     this.bots = [];
     this.targetServerUrl = '';
-    this.botName = cfg.defaultBotName || 'ZeroTheLegend';
-    this.aiMode = ['follow', 'collect', 'hold'].includes(cfg.defaultAiMode) ? cfg.defaultAiMode : 'follow';
+    this.botName = CONFIG.defaultBotName;
+    this.aiMode = CONFIG.defaultAiMode;
   }
 
   startBots(count, targetServerUrl, botName) {
     this.stopBots();
-    const cfg = loadRemoteConfig();
-    const maxBots = Math.max(1, Number(cfg.maxBots) || 50);
-    const spawnDelay = Math.max(10, Number(cfg.botSpawnDelayMs) || 120);
-    const reconnectDelay = Math.max(500, Number(cfg.reconnectDelayMs) || 3000);
-
-    const safeCount = Math.max(1, Math.min(maxBots, Number(count) || cfg.defaultBotCount || 15));
+    const safeCount = Math.max(1, Math.min(CONFIG.maxBots, Number(count) || CONFIG.defaultBotCount));
     this.targetServerUrl = targetServerUrl;
-    this.botName = (botName || cfg.defaultBotName || 'ZeroTheLegend').slice(0, 15);
+    this.botName = (botName || CONFIG.defaultBotName).slice(0, 15);
 
     for (let i = 1; i <= safeCount; i++) {
-      const bot = new BotWorker(i, this.targetServerUrl, this.botName, reconnectDelay);
+      const bot = new BotWorker(i, this.targetServerUrl, this.botName, CONFIG.reconnectDelayMs);
       this.bots.push(bot);
-      setTimeout(() => bot.connect(), i * spawnDelay);
+      setTimeout(() => bot.connect(), i * CONFIG.botSpawnDelayMs);
     }
   }
 
@@ -195,28 +178,60 @@ class BotPoolSession {
 const activeSessions = new Set();
 
 function getTotalBotsCount() {
-  let count = 0;
+  let total = 0;
   for (const session of activeSessions) {
-    count += session.bots.length;
+    total += session.bots.length;
   }
-  return count;
+  return total;
 }
 
 const server = http.createServer((request, response) => {
-  handleHttpRequest(request, response, {
-    activeClients: activeSessions.size,
-    activeBots: getTotalBotsCount()
+  if (request.method === 'OPTIONS') {
+    response.writeHead(204, {
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type'
+    });
+    response.end();
+    return;
+  }
+
+  const url = new URL(request.url || '/', CONFIG.httpEndpoint);
+
+  if (request.method === 'GET' && (url.pathname === '/' || url.pathname === '/health' || url.pathname === '/status')) {
+    sendJson(response, 200, {
+      ok: true,
+      service: 'zerothelegend-render-backend',
+      endpoint: CONFIG.httpEndpoint,
+      wsEndpoint: CONFIG.wsEndpoint,
+      path: url.pathname,
+      activeClients: activeSessions.size,
+      activeBots: getTotalBotsCount()
+    });
+    return;
+  }
+
+  if (request.method === 'GET' && url.pathname === '/config') {
+    sendJson(response, 200, {
+      ok: true,
+      config: CONFIG
+    });
+    return;
+  }
+
+  sendJson(response, 404, {
+    ok: false,
+    error: 'Not found',
+    endpoint: CONFIG.httpEndpoint,
+    path: url.pathname
   });
 });
 
 const wss = new WebSocketServer({ noServer: true });
 
 server.on('upgrade', (request, socket, head) => {
-  const cfg = loadRemoteConfig();
-  const allowedPaths = new Set(Array.isArray(cfg.allowedWsPaths) ? cfg.allowedWsPaths : ['/', '/ws']);
-  const url = new URL(request.url || '/', cfg.httpEndpoint || DEFAULT_RENDER_HTTP);
-
-  if (!allowedPaths.has(url.pathname)) {
+  const url = new URL(request.url || '/', CONFIG.httpEndpoint);
+  if (!allowedWsPaths.has(url.pathname)) {
     socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
     socket.destroy();
     return;
@@ -228,17 +243,16 @@ server.on('upgrade', (request, socket, head) => {
 });
 
 wss.on('connection', (ws, request) => {
-  const cfg = loadRemoteConfig();
   const session = new BotPoolSession();
   activeSessions.add(session);
 
-  const pathName = new URL(request?.url || '/', cfg.httpEndpoint || DEFAULT_RENDER_HTTP).pathname;
+  const pathName = new URL(request?.url || '/', CONFIG.httpEndpoint).pathname;
 
   ws.send(JSON.stringify({
     type: 'ready',
     path: pathName,
     service: 'zerothelegend-render-backend',
-    endpoint: cfg.wsEndpoint || DEFAULT_RENDER_WS
+    endpoint: CONFIG.wsEndpoint
   }));
 
   ws.send(JSON.stringify({
