@@ -59,6 +59,7 @@ class BotWorker {
     this.spawned = false;
     this.rateLimited = false;
     this.consecutive429 = 0;
+    this.lastCloseCode = 0;
     this.lastError = '';
     this.gameWs = null;
     this.reconnectTimer = null;
@@ -79,31 +80,34 @@ class BotWorker {
         }
       } catch (_) {}
 
-      this.gameWs = new WebSocket(this.targetServerUrl, {
+      const ws = new WebSocket(this.targetServerUrl, {
         origin: targetOrigin,
         headers: {
           'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
         }
       });
-      this.gameWs.binaryType = 'arraybuffer';
+      ws.binaryType = 'arraybuffer';
+      this.gameWs = ws;
 
-      this.gameWs.on('open', () => {
+      ws.on('open', () => {
+        if (this.destroyed || this.gameWs !== ws) return;
         this.connected = true;
         this.rateLimited = false;
         this.consecutive429 = 0;
+        this.lastCloseCode = 0;
         this.lastError = '';
         try {
           const hello = Buffer.alloc(5);
           hello.writeUInt8(0xfe, 0);
           hello.writeUInt32LE(5, 1);
-          this.gameWs.send(hello);
+          ws.send(hello);
 
           const key = Buffer.alloc(5);
           key.writeUInt8(0xff, 0);
           key.writeUInt32LE(154669603, 1);
-          this.gameWs.send(key);
+          ws.send(key);
 
-          this.gameWs.send(buildSpawnPacket(this.botName));
+          ws.send(buildSpawnPacket(this.botName));
           this.spawned = true;
         } catch (err) {
           this.lastError = err?.message || 'spawn_send_error';
@@ -111,7 +115,8 @@ class BotWorker {
         if (typeof this.onStatsChange === 'function') this.onStatsChange();
       });
 
-      this.gameWs.on('unexpected-response', (_req, res) => {
+      ws.on('unexpected-response', (_req, res) => {
+        if (this.destroyed) return;
         const statusCode = res?.statusCode || 0;
         if (statusCode === 429) {
           this.rateLimited = true;
@@ -128,8 +133,13 @@ class BotWorker {
         if (typeof this.onStatsChange === 'function') this.onStatsChange();
       });
 
-      this.gameWs.on('close', (code, reason) => {
+      ws.on('close', (code, reason) => {
+        if (this.destroyed) return;
         const reasonStr = reason ? reason.toString() : '';
+        this.lastCloseCode = code || 1006;
+        if (code === 1006 && !this.lastError) {
+          this.lastError = 'Chiuso (1006) prima di aprire la sessione';
+        }
         if (!this.rateLimited) {
           console.log(`[BotWorker #${this.id}] Chiuso (${code}) ${reasonStr} su ${this.targetServerUrl}`);
         }
@@ -139,13 +149,14 @@ class BotWorker {
         this.scheduleReconnect();
       });
 
-      this.gameWs.on('error', (error) => {
+      ws.on('error', (error) => {
+        if (this.destroyed) return;
         const msg = error?.message || 'ws_error';
         if (msg.includes('429')) {
           this.rateLimited = true;
           this.consecutive429 = Math.max(1, this.consecutive429);
           this.lastError = 'Rate limit 429 (server arena)';
-        } else if (!this.lastError) {
+        } else {
           this.lastError = msg;
         }
         this.connected = false;
@@ -153,6 +164,7 @@ class BotWorker {
         if (typeof this.onStatsChange === 'function') this.onStatsChange();
       });
     } catch (error) {
+      if (this.destroyed) return;
       this.lastError = error?.message || 'init_error';
       this.connected = false;
       this.spawned = false;
@@ -162,7 +174,7 @@ class BotWorker {
   }
 
   respawn() {
-    if (!this.connected || !this.gameWs || this.gameWs.readyState !== WebSocket.OPEN) return;
+    if (this.destroyed || !this.connected || !this.gameWs || this.gameWs.readyState !== WebSocket.OPEN) return;
     try {
       this.gameWs.send(buildSpawnPacket(this.botName));
       this.spawned = true;
@@ -184,7 +196,7 @@ class BotWorker {
   }
 
   moveTo(x, y) {
-    if (!this.connected || !this.gameWs || this.gameWs.readyState !== WebSocket.OPEN) return;
+    if (this.destroyed || !this.connected || !this.gameWs || this.gameWs.readyState !== WebSocket.OPEN) return;
     const packet = Buffer.alloc(13);
     packet.writeUInt8(16, 0);
     packet.writeInt32LE(Math.round(x), 1);
@@ -194,12 +206,12 @@ class BotWorker {
   }
 
   split() {
-    if (!this.connected || !this.gameWs || this.gameWs.readyState !== WebSocket.OPEN) return;
+    if (this.destroyed || !this.connected || !this.gameWs || this.gameWs.readyState !== WebSocket.OPEN) return;
     this.gameWs.send(Buffer.from([17]));
   }
 
   eject() {
-    if (!this.connected || !this.gameWs || this.gameWs.readyState !== WebSocket.OPEN) return;
+    if (this.destroyed || !this.connected || !this.gameWs || this.gameWs.readyState !== WebSocket.OPEN) return;
     this.gameWs.send(Buffer.from([21]));
   }
 
@@ -210,12 +222,21 @@ class BotWorker {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
-    if (this.gameWs) {
+    const ws = this.gameWs;
+    this.gameWs = null;
+    if (ws) {
+      ws.on('error', () => {});
+      ws.removeAllListeners('open');
+      ws.removeAllListeners('message');
+      ws.removeAllListeners('close');
+      ws.removeAllListeners('unexpected-response');
       try {
-        this.gameWs.removeAllListeners();
-        this.gameWs.close();
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.close();
+        } else if (ws.readyState === WebSocket.CONNECTING) {
+          ws.terminate();
+        }
       } catch (_) {}
-      this.gameWs = null;
     }
     this.connected = false;
     this.spawned = false;
@@ -480,6 +501,14 @@ wss.on('connection', (ws, request) => {
 
 server.on('error', (error) => {
   console.error('[Server] Errore bind:', error);
+});
+
+process.on('uncaughtException', (err) => {
+  console.error('[Process] uncaughtException intercettata:', err?.message || err);
+});
+
+process.on('unhandledRejection', (reason) => {
+  console.error('[Process] unhandledRejection intercettata:', reason);
 });
 
 server.listen(PORT, HOST, () => {
