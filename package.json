@@ -1,8 +1,8 @@
 {
   "name": "zero-legend-render",
-  "version": "2.2.0",
+  "version": "2.4.0",
   "type": "module",
-  "description": "Backend Node.js, HTTP handler e HUD controller ZeroTheLegend configurati su Render (wss://sqsqsq-t714.onrender.com) senza cartella search",
+  "description": "Backend Node.js, HTTP handler e HUD controller ZeroTheLegend configurati su Render (https://sqsqsq-t714.onrender.com/ e wss://sqsqsq-t714.onrender.com) con spawn packet, diagnostica server e allineamento maxBots",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
