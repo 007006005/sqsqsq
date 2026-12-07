@@ -1,20 +1,20 @@
 import http from 'node:http';
 import WebSocket, { WebSocketServer } from 'ws';
 
-const PORT = Number(process.env.PORT || 10000);
+const PORT = Number(process.env.PORT || 80);
 const HOST = '0.0.0.0';
-const RENDER_BASE_URL = 'https://sqsqsq-t714.onrender.com/';
-const DEFAULT_RENDER_HTTP = 'https://sqsqsq-t714.onrender.com';
-const DEFAULT_RENDER_WS = 'wss://sqsqsq-t714.onrender.com';
+const LOCAL_BASE_URL = 'http://localhost:80/';
+const DEFAULT_LOCAL_HTTP = 'http://localhost:80';
+const DEFAULT_LOCAL_WS = 'ws://localhost:80';
 const allowedWsPaths = new Set(['/', '/ws']);
 
 const CONFIG = {
-  panelTitle: 'ZeroTheLegend Bot Backend Panel (Render)',
+  panelTitle: 'ZeroTheLegend Bot Backend Panel (Local)',
   version: '2.9.5',
   protocolStyle: 'agarbot-ovh-relay',
-  renderBaseUrl: RENDER_BASE_URL,
-  httpEndpoint: DEFAULT_RENDER_HTTP,
-  wsEndpoint: DEFAULT_RENDER_WS,
+  renderBaseUrl: LOCAL_BASE_URL,
+  httpEndpoint: DEFAULT_LOCAL_HTTP,
+  wsEndpoint: DEFAULT_LOCAL_WS,
   defaultBotName: 'ZeroTheLegend',
   defaultBotCount: 5,
   maxBots: 50,
@@ -444,15 +444,15 @@ const server = http.createServer((request, response) => {
     return;
   }
 
-  const url = new URL(request.url || '/', RENDER_BASE_URL);
+  const url = new URL(request.url || '/', LOCAL_BASE_URL);
 
   if (request.method === 'GET' && (url.pathname === '/' || url.pathname === '/health' || url.pathname === '/status')) {
     sendJson(response, 200, {
       ok: true,
-      service: 'zerothelegend-render-backend',
+      service: 'zerothelegend-local-backend',
       version: CONFIG.version,
       protocolStyle: CONFIG.protocolStyle,
-      renderUrl: RENDER_BASE_URL,
+      renderUrl: LOCAL_BASE_URL,
       endpoint: CONFIG.httpEndpoint,
       wsEndpoint: CONFIG.wsEndpoint,
       path: url.pathname,
@@ -478,7 +478,7 @@ const server = http.createServer((request, response) => {
 const wss = new WebSocketServer({ noServer: true });
 
 server.on('upgrade', (request, socket, head) => {
-  const url = new URL(request.url || '/', RENDER_BASE_URL);
+  const url = new URL(request.url || '/', LOCAL_BASE_URL);
   if (!allowedWsPaths.has(url.pathname)) {
     socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
     socket.destroy();
@@ -498,15 +498,15 @@ wss.on('connection', (ws, request) => {
 
   const session = new BotPoolSession(pushStats);
   activeSessions.add(session);
-  const pathName = new URL(request?.url || '/', RENDER_BASE_URL).pathname;
+  const pathName = new URL(request?.url || '/', LOCAL_BASE_URL).pathname;
 
   ws.send(JSON.stringify({
     type: 'ready',
     path: pathName,
-    service: 'zerothelegend-render-backend',
+    service: 'zerothelegend-local-backend',
     version: CONFIG.version,
     protocolStyle: CONFIG.protocolStyle,
-    renderUrl: RENDER_BASE_URL,
+    renderUrl: LOCAL_BASE_URL,
     endpoint: CONFIG.wsEndpoint,
     maxBots: CONFIG.maxBots
   }));
@@ -575,5 +575,5 @@ process.on('unhandledRejection', (reason) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`[ZeroTheLegend Render Backend v${CONFIG.version}] Attivo su ${RENDER_BASE_URL} (${DEFAULT_RENDER_WS}) porta ${PORT}`);
+  console.log(`[ZeroTheLegend Local Backend v${CONFIG.version}] Attivo su ${LOCAL_BASE_URL} (${DEFAULT_LOCAL_WS}) porta ${PORT}`);
 });
