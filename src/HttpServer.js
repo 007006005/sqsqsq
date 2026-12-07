@@ -1,86 +1,101 @@
-import http from 'node:http';
-import { WebSocketServer } from 'ws';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const port = Number(process.env.PORT || 802);
-const host = '0.0.0.0';
-const allowedWsPaths = new Set(['/', '/ws']);
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const CONFIG_PATH = path.resolve(__dirname, '..', 'config.json');
 
-const server = http.createServer((request, response) => {
-  const url = new URL(
-    request.url || '/',
-    `http://${request.headers.host || '0.0.0.0'}`
-  );
+export const DEFAULT_RENDER_HTTP = 'https://sqsqsq-t714.onrender.com';
+export const DEFAULT_RENDER_WS = 'wss://sqsqsq-t714.onrender.com';
 
-  if (request.method === 'GET' && (url.pathname === '/' || url.pathname === '/health')) {
-    response.writeHead(200, {
-      'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': 'no-store'
+export function loadRemoteConfig() {
+  const fallback = {
+    panelTitle: 'ZeroTheLegend Bot Backend Panel (Render)',
+    httpEndpoint: DEFAULT_RENDER_HTTP,
+    wsEndpoint: DEFAULT_RENDER_WS,
+    allowedWsPaths: ['/', '/ws'],
+    defaultBotName: 'ZeroTheLegend',
+    defaultBotCount: 15,
+    maxBots: 50,
+    defaultAiMode: 'follow',
+    botSpawnDelayMs: 120,
+    reconnectDelayMs: 3000,
+    hotkeys: {
+      split: 'KeyE',
+      eject: 'KeyR',
+      mode: 'KeyT'
+    }
+  };
+
+  try {
+    if (fs.existsSync(CONFIG_PATH)) {
+      const parsed = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
+      return {
+        ...fallback,
+        ...parsed,
+        hotkeys: {
+          ...fallback.hotkeys,
+          ...(parsed?.hotkeys || {})
+        }
+      };
+    }
+  } catch (_) {}
+
+  return fallback;
+}
+
+export function sendJson(response, statusCode, payload) {
+  const body = JSON.stringify(payload);
+  response.writeHead(statusCode, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type'
+  });
+  response.end(body);
+}
+
+export function handleHttpRequest(request, response, extraState = {}) {
+  if (request.method === 'OPTIONS') {
+    response.writeHead(204, {
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type'
     });
+    response.end();
+    return;
+  }
 
-    response.end(JSON.stringify({
+  const cfg = loadRemoteConfig();
+  const url = new URL(request.url || '/', cfg.httpEndpoint);
+
+  if (request.method === 'GET' && (url.pathname === '/' || url.pathname === '/health' || url.pathname === '/status')) {
+    sendJson(response, 200, {
       ok: true,
-      service: 'local-websocket-test-server',
-      path: url.pathname
-    }));
-
+      service: 'zerothelegend-render-backend',
+      endpoint: cfg.httpEndpoint,
+      wsEndpoint: cfg.wsEndpoint,
+      path: url.pathname,
+      activeClients: extraState.activeClients ?? 0,
+      activeBots: extraState.activeBots ?? 0
+    });
     return;
   }
 
-  response.writeHead(404, {
-    'Content-Type': 'application/json; charset=utf-8'
-  });
-
-  response.end(JSON.stringify({
-    error: 'Not found'
-  }));
-});
-
-const wss = new WebSocketServer({ noServer: true });
-
-server.on('upgrade', (request, socket, head) => {
-  const url = new URL(
-    request.url || '/',
-    `http://${request.headers.host || '0.0.0.0'}`
-  );
-
-  if (!allowedWsPaths.has(url.pathname)) {
-    socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
-    socket.destroy();
+  if (request.method === 'GET' && url.pathname === '/config') {
+    sendJson(response, 200, {
+      ok: true,
+      config: cfg
+    });
     return;
   }
 
-  wss.handleUpgrade(request, socket, head, (ws) => {
-    wss.emit('connection', ws, request);
+  sendJson(response, 404, {
+    ok: false,
+    error: 'Not found',
+    endpoint: cfg.httpEndpoint,
+    path: url.pathname
   });
-});
-
-wss.on('connection', (socket, request) => {
-  const pathName = new URL(
-    request?.url || '/',
-    `http://${request?.headers?.host || '0.0.0.0'}`
-  ).pathname;
-
-  console.log(`[WebSocket] Connessione stabilita su ${pathName}`);
-
-  socket.send(JSON.stringify({
-    type: 'ready',
-    path: pathName,
-    service: 'local-websocket-test-server'
-  }));
-
-  socket.on('message', (data) => {
-    socket.send(JSON.stringify({
-      type: 'ack',
-      path: pathName,
-      bytes: Buffer.byteLength(data)
-    }));
-  });
-});
-
-server.on('error', (error) => {
-  console.error('[HttpServer] Errore di avvio:', error);
-});
-
-server.listen(port, host, () => {
-  console.log(`Server HTTP/WebSocket attivo su http://${host}:${port}`);
-});
+}
