@@ -1,16 +1,17 @@
 import http from 'node:http';
 import { WebSocketServer } from 'ws';
 
-const port = Number(process.env.PORT || 80);
+const port = Number(process.env.PORT || 802);
+const host = '0.0.0.0';
 const allowedWsPaths = new Set(['/', '/ws']);
 
 const server = http.createServer((request, response) => {
   const url = new URL(
     request.url || '/',
-    `http://${request.headers.host || '127.0.0.1'}`
+    `http://${request.headers.host || '0.0.0.0'}`
   );
 
-  if (request.method === 'GET' && url.pathname === '/health') {
+  if (request.method === 'GET' && (url.pathname === '/' || url.pathname === '/health')) {
     response.writeHead(200, {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store'
@@ -18,7 +19,8 @@ const server = http.createServer((request, response) => {
 
     response.end(JSON.stringify({
       ok: true,
-      service: 'local-websocket-test-server'
+      service: 'local-websocket-test-server',
+      path: url.pathname
     }));
 
     return;
@@ -38,7 +40,7 @@ const wss = new WebSocketServer({ noServer: true });
 server.on('upgrade', (request, socket, head) => {
   const url = new URL(
     request.url || '/',
-    `http://${request.headers.host || '127.0.0.1'}`
+    `http://${request.headers.host || '0.0.0.0'}`
   );
 
   if (!allowedWsPaths.has(url.pathname)) {
@@ -55,7 +57,7 @@ server.on('upgrade', (request, socket, head) => {
 wss.on('connection', (socket, request) => {
   const pathName = new URL(
     request?.url || '/',
-    `http://${request?.headers?.host || '127.0.0.1'}`
+    `http://${request?.headers?.host || '0.0.0.0'}`
   ).pathname;
 
   console.log(`[WebSocket] Connessione stabilita su ${pathName}`);
@@ -75,6 +77,10 @@ wss.on('connection', (socket, request) => {
   });
 });
 
-server.listen(port, '127.0.0.1', () => {
-  console.log(`Server HTTP/WebSocket locale sulla porta ${port}`);
+server.on('error', (error) => {
+  console.error('[HttpServer] Errore di avvio:', error);
+});
+
+server.listen(port, host, () => {
+  console.log(`Server HTTP/WebSocket attivo su http://${host}:${port}`);
 });
