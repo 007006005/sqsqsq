@@ -1,52 +1,13 @@
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import http from 'node:http';
+import { WebSocketServer } from 'ws';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const CONFIG_PATH = path.resolve(__dirname, '..', 'config.json');
+const PORT = Number(process.env.PORT || 10000);
+const HOST = '0.0.0.0';
+const DEFAULT_RENDER_HTTP = 'https://sqsqsq-t714.onrender.com';
+const DEFAULT_RENDER_WS = 'wss://sqsqsq-t714.onrender.com';
+const allowedWsPaths = new Set(['/', '/ws']);
 
-export const DEFAULT_RENDER_HTTP = 'https://sqsqsq-t714.onrender.com';
-export const DEFAULT_RENDER_WS = 'wss://sqsqsq-t714.onrender.com';
-
-export function loadRemoteConfig() {
-  const fallback = {
-    panelTitle: 'ZeroTheLegend Bot Backend Panel (Render)',
-    httpEndpoint: DEFAULT_RENDER_HTTP,
-    wsEndpoint: DEFAULT_RENDER_WS,
-    allowedWsPaths: ['/', '/ws'],
-    defaultBotName: 'ZeroTheLegend',
-    defaultBotCount: 15,
-    maxBots: 50,
-    defaultAiMode: 'follow',
-    botSpawnDelayMs: 120,
-    reconnectDelayMs: 3000,
-    hotkeys: {
-      split: 'KeyE',
-      eject: 'KeyR',
-      mode: 'KeyT'
-    }
-  };
-
-  try {
-    if (fs.existsSync(CONFIG_PATH)) {
-      const parsed = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
-      return {
-        ...fallback,
-        ...parsed,
-        hotkeys: {
-          ...fallback.hotkeys,
-          ...(parsed?.hotkeys || {})
-        }
-      };
-    }
-  } catch (_) {}
-
-  return fallback;
-}
-
-export function sendJson(response, statusCode, payload) {
-  const body = JSON.stringify(payload);
+function sendJson(response, statusCode, payload) {
   response.writeHead(statusCode, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
@@ -54,10 +15,10 @@ export function sendJson(response, statusCode, payload) {
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type'
   });
-  response.end(body);
+  response.end(JSON.stringify(payload));
 }
 
-export function handleHttpRequest(request, response, extraState = {}) {
+const server = http.createServer((request, response) => {
   if (request.method === 'OPTIONS') {
     response.writeHead(204, {
       'Access-Control-Allow-Origin': '*',
@@ -68,26 +29,15 @@ export function handleHttpRequest(request, response, extraState = {}) {
     return;
   }
 
-  const cfg = loadRemoteConfig();
-  const url = new URL(request.url || '/', cfg.httpEndpoint);
+  const url = new URL(request.url || '/', DEFAULT_RENDER_HTTP);
 
   if (request.method === 'GET' && (url.pathname === '/' || url.pathname === '/health' || url.pathname === '/status')) {
     sendJson(response, 200, {
       ok: true,
       service: 'zerothelegend-render-backend',
-      endpoint: cfg.httpEndpoint,
-      wsEndpoint: cfg.wsEndpoint,
-      path: url.pathname,
-      activeClients: extraState.activeClients ?? 0,
-      activeBots: extraState.activeBots ?? 0
-    });
-    return;
-  }
-
-  if (request.method === 'GET' && url.pathname === '/config') {
-    sendJson(response, 200, {
-      ok: true,
-      config: cfg
+      endpoint: DEFAULT_RENDER_HTTP,
+      wsEndpoint: DEFAULT_RENDER_WS,
+      path: url.pathname
     });
     return;
   }
@@ -95,7 +45,52 @@ export function handleHttpRequest(request, response, extraState = {}) {
   sendJson(response, 404, {
     ok: false,
     error: 'Not found',
-    endpoint: cfg.httpEndpoint,
+    endpoint: DEFAULT_RENDER_HTTP,
     path: url.pathname
   });
-}
+});
+
+const wss = new WebSocketServer({ noServer: true });
+
+server.on('upgrade', (request, socket, head) => {
+  const url = new URL(request.url || '/', DEFAULT_RENDER_HTTP);
+
+  if (!allowedWsPaths.has(url.pathname)) {
+    socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
+    socket.destroy();
+    return;
+  }
+
+  wss.handleUpgrade(request, socket, head, (ws) => {
+    wss.emit('connection', ws, request);
+  });
+});
+
+wss.on('connection', (ws, request) => {
+  const pathName = new URL(request?.url || '/', DEFAULT_RENDER_HTTP).pathname;
+
+  console.log(`[WebSocket] Connessione stabilita su ${pathName}`);
+
+  ws.send(JSON.stringify({
+    type: 'ready',
+    path: pathName,
+    service: 'zerothelegend-render-backend',
+    endpoint: DEFAULT_RENDER_WS
+  }));
+
+  ws.on('message', (data) => {
+    ws.send(JSON.stringify({
+      type: 'ack',
+      path: pathName,
+      bytes: Buffer.byteLength(data)
+    }));
+  });
+});
+
+server.on('error', (error) => {
+  console.error('[HttpServer] Errore di avvio:', error);
+});
+
+server.listen(PORT, HOST, () => {
+  console.log(`[ZeroTheLegend Render Backend] Attivo su ${DEFAULT_RENDER_HTTP} (${DEFAULT_RENDER_WS}) porta ${PORT}`);
+});
