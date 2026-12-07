@@ -3,6 +3,7 @@ import { WebSocketServer } from 'ws';
 
 const PORT = Number(process.env.PORT || 10000);
 const HOST = '0.0.0.0';
+const RENDER_BASE_URL = 'https://sqsqsq-t714.onrender.com/';
 const DEFAULT_RENDER_HTTP = 'https://sqsqsq-t714.onrender.com';
 const DEFAULT_RENDER_WS = 'wss://sqsqsq-t714.onrender.com';
 const allowedWsPaths = new Set(['/', '/ws']);
@@ -29,12 +30,13 @@ const server = http.createServer((request, response) => {
     return;
   }
 
-  const url = new URL(request.url || '/', DEFAULT_RENDER_HTTP);
+  const url = new URL(request.url || '/', RENDER_BASE_URL);
 
   if (request.method === 'GET' && (url.pathname === '/' || url.pathname === '/health' || url.pathname === '/status')) {
     sendJson(response, 200, {
       ok: true,
       service: 'zerothelegend-render-backend',
+      renderUrl: RENDER_BASE_URL,
       endpoint: DEFAULT_RENDER_HTTP,
       wsEndpoint: DEFAULT_RENDER_WS,
       path: url.pathname
@@ -45,6 +47,7 @@ const server = http.createServer((request, response) => {
   sendJson(response, 404, {
     ok: false,
     error: 'Not found',
+    renderUrl: RENDER_BASE_URL,
     endpoint: DEFAULT_RENDER_HTTP,
     path: url.pathname
   });
@@ -53,7 +56,7 @@ const server = http.createServer((request, response) => {
 const wss = new WebSocketServer({ noServer: true });
 
 server.on('upgrade', (request, socket, head) => {
-  const url = new URL(request.url || '/', DEFAULT_RENDER_HTTP);
+  const url = new URL(request.url || '/', RENDER_BASE_URL);
 
   if (!allowedWsPaths.has(url.pathname)) {
     socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
@@ -67,7 +70,7 @@ server.on('upgrade', (request, socket, head) => {
 });
 
 wss.on('connection', (ws, request) => {
-  const pathName = new URL(request?.url || '/', DEFAULT_RENDER_HTTP).pathname;
+  const pathName = new URL(request?.url || '/', RENDER_BASE_URL).pathname;
 
   console.log(`[WebSocket] Connessione stabilita su ${pathName}`);
 
@@ -75,6 +78,7 @@ wss.on('connection', (ws, request) => {
     type: 'ready',
     path: pathName,
     service: 'zerothelegend-render-backend',
+    renderUrl: RENDER_BASE_URL,
     endpoint: DEFAULT_RENDER_WS
   }));
 
@@ -92,5 +96,5 @@ server.on('error', (error) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`[ZeroTheLegend Render Backend] Attivo su ${DEFAULT_RENDER_HTTP} (${DEFAULT_RENDER_WS}) porta ${PORT}`);
+  console.log(`[ZeroTheLegend Render Backend] Attivo su ${RENDER_BASE_URL} (${DEFAULT_RENDER_WS}) porta ${PORT}`);
 });
