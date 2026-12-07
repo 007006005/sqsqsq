@@ -10,6 +10,8 @@ const allowedWsPaths = new Set(['/', '/ws']);
 
 const CONFIG = {
   panelTitle: 'ZeroTheLegend Bot Backend Panel (Render)',
+  version: '2.9.5',
+  protocolStyle: 'agarbot-ovh-relay',
   renderBaseUrl: RENDER_BASE_URL,
   httpEndpoint: DEFAULT_RENDER_HTTP,
   wsEndpoint: DEFAULT_RENDER_WS,
@@ -21,7 +23,8 @@ const CONFIG = {
   reconnectDelayMs: 12000,
   rateLimitBackoffMs: 20000,
   maxConsecutive1006: 3,
-  unofficialMax1006: 5
+  unofficialMax1006: 5,
+  cursorTickMs: 50
 };
 
 function sendJson(response, statusCode, payload) {
@@ -37,14 +40,22 @@ function sendJson(response, statusCode, payload) {
 
 function buildSpawnPacket(nickname) {
   const cleanName = String(nickname || CONFIG.defaultBotName).trim().slice(0, 15) || CONFIG.defaultBotName;
-  const nameBytes = Buffer.from(cleanName, 'utf8');
-  const utf16Bytes = Buffer.alloc(nameBytes.length * 2 + 2);
+  const utf16Bytes = Buffer.alloc(cleanName.length * 2 + 2);
   for (let i = 0; i < cleanName.length; i++) {
     utf16Bytes.writeUInt16LE(cleanName.charCodeAt(i), i * 2);
   }
   const packet = Buffer.alloc(1 + utf16Bytes.length);
   packet.writeUInt8(0x00, 0);
   utf16Bytes.copy(packet, 1);
+  return packet;
+}
+
+function buildMovePacket(x, y, targetId = 0) {
+  const packet = Buffer.alloc(13);
+  packet.writeUInt8(0x10, 0);
+  packet.writeInt32LE(Math.round(x), 1);
+  packet.writeInt32LE(Math.round(y), 5);
+  packet.writeUInt32LE(targetId >>> 0, 9);
   return packet;
 }
 
@@ -58,15 +69,15 @@ function isOfficialAgarioArena(targetServerUrl) {
 }
 
 class BotWorker {
-  constructor(id, targetServerUrl, botName, reconnectDelayMs, rateLimitBackoffMs, maxConsecutive1006, onStatsChange, onExhausted, unofficialMax1006 = 5) {
+  constructor(id, targetServerUrl, botName, options, onStatsChange, onExhausted) {
     this.id = id;
     this.targetServerUrl = targetServerUrl;
     this.baseName = botName;
     this.botName = `${botName} #${id}`;
-    this.reconnectDelayMs = reconnectDelayMs;
-    this.rateLimitBackoffMs = rateLimitBackoffMs;
-    this.maxConsecutive1006 = maxConsecutive1006;
-    this.unofficialMax1006 = unofficialMax1006;
+    this.reconnectDelayMs = options.reconnectDelayMs;
+    this.rateLimitBackoffMs = options.rateLimitBackoffMs;
+    this.maxConsecutive1006 = options.maxConsecutive1006;
+    this.unofficialMax1006 = options.unofficialMax1006;
     this.onStatsChange = onStatsChange;
     this.onExhausted = onExhausted;
     this.connected = false;
@@ -140,20 +151,17 @@ class BotWorker {
           this.rateLimited = true;
           this.consecutive429 += 1;
           this.lastError = 'Rate limit 429 (server arena)';
-          console.warn(`[BotWorker #${this.id}] HTTP 429 su ${this.targetServerUrl} (tentativo ${this.consecutive429})`);
         } else {
           this.rateLimited = false;
           this.lastError = `Unexpected response ${statusCode}`;
-          console.warn(`[BotWorker #${this.id}] Risposta HTTP ${statusCode} su ${this.targetServerUrl}`);
         }
         this.connected = false;
         this.spawned = false;
         if (typeof this.onStatsChange === 'function') this.onStatsChange();
       });
 
-      ws.on('close', (code, reason) => {
+      ws.on('close', (code) => {
         if (this.destroyed) return;
-        const reasonStr = reason ? reason.toString() : '';
         const effectiveCode = code || 1006;
         this.lastCloseCode = effectiveCode;
         this.connected = false;
@@ -167,22 +175,18 @@ class BotWorker {
             this.exhausted = true;
             this.lastError = isOfficial
               ? 'Stop immediato (1006): arena ufficiale Agar.io richiede sessione/token client'
-              : `Stop automatico dopo ${this.consecutive1006}/${limitForHost} chiusure 1006 su server non ufficiale (${this.targetServerUrl})`;
-            console.warn(`[BotWorker #${this.id}] Raggiunte ${this.consecutive1006} chiusure 1006 (limite ${limitForHost}, ufficiale=${isOfficial}): stop riconnessioni automatiche.`);
+              : `Stop automatico dopo ${this.consecutive1006}/${limitForHost} chiusure 1006 su ${this.targetServerUrl}`;
             if (typeof this.onStatsChange === 'function') this.onStatsChange();
             if (typeof this.onExhausted === 'function') this.onExhausted(this);
             return;
           }
           if (!this.lastError) {
-            this.lastError = `Chiuso (1006) [${this.consecutive1006}/${limitForHost}] prima di aprire la sessione`;
+            this.lastError = `Chiuso (1006) [${this.consecutive1006}/${limitForHost}]`;
           }
         } else {
           this.consecutive1006 = 0;
         }
 
-        if (!this.rateLimited) {
-          console.log(`[BotWorker #${this.id}] Chiuso (${code}) ${reasonStr} su ${this.targetServerUrl}`);
-        }
         if (typeof this.onStatsChange === 'function') this.onStatsChange();
         this.scheduleReconnect();
       });
@@ -222,35 +226,33 @@ class BotWorker {
   scheduleReconnect() {
     if (this.destroyed || this.exhausted || !this.targetServerUrl) return;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
-
     const multiplier = Math.min(4, Math.max(1, this.consecutive429));
     const baseDelay = this.rateLimited ? this.rateLimitBackoffMs * multiplier : this.reconnectDelayMs;
     const jitter = Math.floor(Math.random() * 1200);
-    const delay = baseDelay + jitter;
-
     this.reconnectTimer = setTimeout(() => {
       if (!this.destroyed && !this.exhausted && this.targetServerUrl) this.connect();
-    }, delay);
+    }, baseDelay + jitter);
   }
 
   moveTo(x, y) {
     if (this.destroyed || this.exhausted || !this.connected || !this.gameWs || this.gameWs.readyState !== WebSocket.OPEN) return;
-    const packet = Buffer.alloc(13);
-    packet.writeUInt8(16, 0);
-    packet.writeInt32LE(Math.round(x), 1);
-    packet.writeInt32LE(Math.round(y), 5);
-    packet.writeUInt32LE(0, 9);
-    this.gameWs.send(packet);
+    try {
+      this.gameWs.send(buildMovePacket(x, y, 0));
+    } catch (_) {}
   }
 
   split() {
     if (this.destroyed || this.exhausted || !this.connected || !this.gameWs || this.gameWs.readyState !== WebSocket.OPEN) return;
-    this.gameWs.send(Buffer.from([17]));
+    try {
+      this.gameWs.send(Buffer.from([0x11]));
+    } catch (_) {}
   }
 
   eject() {
     if (this.destroyed || this.exhausted || !this.connected || !this.gameWs || this.gameWs.readyState !== WebSocket.OPEN) return;
-    this.gameWs.send(Buffer.from([21]));
+    try {
+      this.gameWs.send(Buffer.from([0x15]));
+    } catch (_) {}
   }
 
   destroy() {
@@ -269,11 +271,8 @@ class BotWorker {
       ws.removeAllListeners('close');
       ws.removeAllListeners('unexpected-response');
       try {
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.close();
-        } else if (ws.readyState === WebSocket.CONNECTING) {
-          ws.terminate();
-        }
+        if (ws.readyState === WebSocket.OPEN) ws.close();
+        else if (ws.readyState === WebSocket.CONNECTING) ws.terminate();
       } catch (_) {}
     }
     this.connected = false;
@@ -287,6 +286,8 @@ class BotPoolSession {
     this.spawnTimers = [];
     this.targetServerUrl = '';
     this.syncedServerUrl = '';
+    this.pageUrl = '';
+    this.clientOrigin = '';
     this.botName = CONFIG.defaultBotName;
     this.aiMode = CONFIG.defaultAiMode;
     this.onUpdate = onUpdate;
@@ -295,31 +296,27 @@ class BotPoolSession {
     this.autoStopped1006 = false;
   }
 
-  syncServer(serverUrl, pageUrl = '') {
+  syncServer(serverUrl, pageUrl = '', origin = '') {
     const cleanUrl = String(serverUrl || '').trim();
     if (!cleanUrl || !/^wss?:\/\//i.test(cleanUrl)) return;
+    if (pageUrl) this.pageUrl = String(pageUrl);
+    if (origin) this.clientOrigin = String(origin);
 
     const changed = this.syncedServerUrl && this.syncedServerUrl !== cleanUrl;
     this.syncedServerUrl = cleanUrl;
-    if (!this.targetServerUrl) {
-      this.targetServerUrl = cleanUrl;
-    }
+    if (!this.targetServerUrl) this.targetServerUrl = cleanUrl;
 
     if (changed && this.bots.length > 0) {
-      console.log(`[BotPoolSession] Cambio server rilevato (${this.syncedServerUrl}): arresto pool precedente.`);
       this.stopBots();
       this.syncedServerUrl = cleanUrl;
       this.targetServerUrl = cleanUrl;
     }
 
-    console.log(`[BotPoolSession] Server sincronizzato: ${cleanUrl}${pageUrl ? ` (page: ${pageUrl})` : ''}`);
     if (typeof this.onUpdate === 'function') this.onUpdate();
   }
 
   clearSpawnTimers() {
-    for (const timer of this.spawnTimers) {
-      clearTimeout(timer);
-    }
+    for (const timer of this.spawnTimers) clearTimeout(timer);
     this.spawnTimers = [];
   }
 
@@ -327,7 +324,6 @@ class BotPoolSession {
     if (this.bots.length > 0 && this.bots.every((b) => b.exhausted)) {
       this.autoStopped1006 = true;
       this.clearSpawnTimers();
-      console.log(`[BotPoolSession] Tutti i ${this.bots.length} bot hanno raggiunto il limite 1006: loop fermato automaticamente.`);
       if (typeof this.onUpdate === 'function') this.onUpdate();
     }
   }
@@ -338,28 +334,21 @@ class BotPoolSession {
     const safeCount = Math.max(1, Math.min(CONFIG.maxBots, Number(count) || CONFIG.defaultBotCount));
     const resolvedUrl = String(targetServerUrl || this.syncedServerUrl || '').trim();
     this.targetServerUrl = resolvedUrl;
-    if (resolvedUrl) {
-      this.syncedServerUrl = resolvedUrl;
-    }
+    if (resolvedUrl) this.syncedServerUrl = resolvedUrl;
     this.botName = String(botName || CONFIG.defaultBotName).trim().slice(0, 15) || CONFIG.defaultBotName;
-
-    console.log(`[BotPoolSession] Avvio graduale ${safeCount} bot ("${this.botName}") ogni ${CONFIG.botSpawnDelayMs}ms verso ${this.targetServerUrl}`);
 
     for (let i = 1; i <= safeCount; i++) {
       const bot = new BotWorker(
         i,
         this.targetServerUrl,
         this.botName,
-        CONFIG.reconnectDelayMs,
-        CONFIG.rateLimitBackoffMs,
-        CONFIG.maxConsecutive1006,
+        CONFIG,
         () => {
           if (typeof this.onUpdate === 'function') this.onUpdate();
         },
         () => {
           this.handleWorkerExhausted();
-        },
-        CONFIG.unofficialMax1006
+        }
       );
       this.bots.push(bot);
       const timer = setTimeout(() => {
@@ -373,9 +362,7 @@ class BotPoolSession {
 
   stopBots() {
     this.clearSpawnTimers();
-    for (const bot of this.bots) {
-      bot.destroy();
-    }
+    for (const bot of this.bots) bot.destroy();
     this.bots = [];
     this.autoStopped1006 = false;
     if (typeof this.onUpdate === 'function') this.onUpdate();
@@ -400,23 +387,17 @@ class BotPoolSession {
 
   triggerSplit() {
     if (this.autoStopped1006) return;
-    for (const bot of this.bots) {
-      bot.split();
-    }
+    for (const bot of this.bots) bot.split();
   }
 
   triggerEject() {
     if (this.autoStopped1006) return;
-    for (const bot of this.bots) {
-      bot.eject();
-    }
+    for (const bot of this.bots) bot.eject();
   }
 
   triggerRespawnAll() {
     if (this.autoStopped1006) return;
-    for (const bot of this.bots) {
-      bot.respawn();
-    }
+    for (const bot of this.bots) bot.respawn();
   }
 
   getStats() {
@@ -448,9 +429,7 @@ const activeSessions = new Set();
 
 function getTotalBotsCount() {
   let total = 0;
-  for (const session of activeSessions) {
-    total += session.bots.length;
-  }
+  for (const session of activeSessions) total += session.bots.length;
   return total;
 }
 
@@ -471,6 +450,8 @@ const server = http.createServer((request, response) => {
     sendJson(response, 200, {
       ok: true,
       service: 'zerothelegend-render-backend',
+      version: CONFIG.version,
+      protocolStyle: CONFIG.protocolStyle,
       renderUrl: RENDER_BASE_URL,
       endpoint: CONFIG.httpEndpoint,
       wsEndpoint: CONFIG.wsEndpoint,
@@ -487,20 +468,11 @@ const server = http.createServer((request, response) => {
   }
 
   if (request.method === 'GET' && url.pathname === '/config') {
-    sendJson(response, 200, {
-      ok: true,
-      config: CONFIG
-    });
+    sendJson(response, 200, { ok: true, config: CONFIG });
     return;
   }
 
-  sendJson(response, 404, {
-    ok: false,
-    error: 'Not found',
-    renderUrl: RENDER_BASE_URL,
-    endpoint: CONFIG.httpEndpoint,
-    path: url.pathname
-  });
+  sendJson(response, 404, { ok: false, error: 'Not found', path: url.pathname });
 });
 
 const wss = new WebSocketServer({ noServer: true });
@@ -512,7 +484,6 @@ server.on('upgrade', (request, socket, head) => {
     socket.destroy();
     return;
   }
-
   wss.handleUpgrade(request, socket, head, (ws) => {
     wss.emit('connection', ws, request);
   });
@@ -521,29 +492,26 @@ server.on('upgrade', (request, socket, head) => {
 wss.on('connection', (ws, request) => {
   const pushStats = () => {
     if (ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({
-        type: 'stats',
-        payload: session.getStats()
-      }));
+      ws.send(JSON.stringify({ type: 'stats', payload: session.getStats() }));
     }
   };
 
   const session = new BotPoolSession(pushStats);
   activeSessions.add(session);
-
   const pathName = new URL(request?.url || '/', RENDER_BASE_URL).pathname;
 
   ws.send(JSON.stringify({
     type: 'ready',
     path: pathName,
     service: 'zerothelegend-render-backend',
+    version: CONFIG.version,
+    protocolStyle: CONFIG.protocolStyle,
     renderUrl: RENDER_BASE_URL,
     endpoint: CONFIG.wsEndpoint,
     maxBots: CONFIG.maxBots
   }));
 
   pushStats();
-
   const statusInterval = setInterval(pushStats, 1000);
 
   ws.on('message', (raw) => {
@@ -556,7 +524,7 @@ wss.on('connection', (ws, request) => {
 
     switch (msg.type) {
       case 'sync_server':
-        session.syncServer(msg.serverUrl, msg.pageUrl);
+        session.syncServer(msg.serverUrl, msg.pageUrl, msg.origin);
         break;
       case 'start':
         session.startBots(msg.count, msg.serverUrl, msg.botName);
@@ -607,5 +575,5 @@ process.on('unhandledRejection', (reason) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`[ZeroTheLegend Render Backend] Attivo su ${RENDER_BASE_URL} (${DEFAULT_RENDER_WS}) porta ${PORT}`);
+  console.log(`[ZeroTheLegend Render Backend v${CONFIG.version}] Attivo su ${RENDER_BASE_URL} (${DEFAULT_RENDER_WS}) porta ${PORT}`);
 });
