@@ -1,7 +1,6 @@
-# ZeroTheLegend Render Clean Package (v2.8.0)
+# ZeroTheLegend Local Package (v2.9.5)
 
-Archivio privo della cartella `search` e configurato su **https://sqsqsq-t714.onrender.com/** e **wss://sqsqsq-t714.onrender.com**.
+Configurato su **ws://localhost:80** e **http://localhost:80/** (porta predefinita `80` in `server.js`).
 
-## Novità v2.8.0
-- Rilevamento immediato del WebSocket dell'arena di gioco e invio automatico di `{ type: "sync_server", serverUrl, pageUrl }` verso `wss://sqsqsq-t714.onrender.com` non appena viene rilevato o all'apertura della connessione verso Render.
-- Stato `Sync Server` visibile nell'HUD (`In attesa`, `In invio...`, `Sincronizzato`) e salvataggio di `syncedServerUrl` sul backend Render per allineare le sessioni.
+## Note per l'esecuzione locale su porta 80
+- Se la porta `80` è già in uso o richiede privilegi amministrativi, avvia il server su un'altra porta (es. `PORT=8080 node server.js`) e imposta `ws://localhost:8080` nell'HUD o in `config.json`.
