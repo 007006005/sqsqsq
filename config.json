@@ -15,10 +15,14 @@
   "reconnectDelayMs": 12000,
   "rateLimitBackoffMs": 20000,
   "maxConsecutive1006": 3,
-  "unofficialMax1006": 5,
   "hotkeys": {
     "split": "KeyE",
     "eject": "KeyR",
     "mode": "KeyT"
-  }
+  },
+  "unofficialMax1006": 5,
+  "version": "2.9.5",
+  "protocolStyle": "agarbot-ovh-relay",
+  "cursorTickMs": 50,
+  "relaySessionEnabled": true
 }
