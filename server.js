@@ -19,7 +19,8 @@ const CONFIG = {
   defaultAiMode: 'follow',
   botSpawnDelayMs: 1200,
   reconnectDelayMs: 12000,
-  rateLimitBackoffMs: 20000
+  rateLimitBackoffMs: 20000,
+  maxConsecutive1006: 3
 };
 
 function sendJson(response, statusCode, payload) {
@@ -47,18 +48,22 @@ function buildSpawnPacket(nickname) {
 }
 
 class BotWorker {
-  constructor(id, targetServerUrl, botName, reconnectDelayMs, rateLimitBackoffMs, onStatsChange) {
+  constructor(id, targetServerUrl, botName, reconnectDelayMs, rateLimitBackoffMs, maxConsecutive1006, onStatsChange, onExhausted) {
     this.id = id;
     this.targetServerUrl = targetServerUrl;
     this.baseName = botName;
     this.botName = `${botName} #${id}`;
     this.reconnectDelayMs = reconnectDelayMs;
     this.rateLimitBackoffMs = rateLimitBackoffMs;
+    this.maxConsecutive1006 = maxConsecutive1006;
     this.onStatsChange = onStatsChange;
+    this.onExhausted = onExhausted;
     this.connected = false;
     this.spawned = false;
     this.rateLimited = false;
     this.consecutive429 = 0;
+    this.consecutive1006 = 0;
+    this.exhausted = false;
     this.lastCloseCode = 0;
     this.lastError = '';
     this.gameWs = null;
@@ -67,7 +72,7 @@ class BotWorker {
   }
 
   connect() {
-    if (this.destroyed || !this.targetServerUrl) return;
+    if (this.destroyed || this.exhausted || !this.targetServerUrl) return;
 
     try {
       let targetOrigin = 'https://agar.io';
@@ -94,6 +99,8 @@ class BotWorker {
         this.connected = true;
         this.rateLimited = false;
         this.consecutive429 = 0;
+        this.consecutive1006 = 0;
+        this.exhausted = false;
         this.lastCloseCode = 0;
         this.lastError = '';
         try {
@@ -136,15 +143,31 @@ class BotWorker {
       ws.on('close', (code, reason) => {
         if (this.destroyed) return;
         const reasonStr = reason ? reason.toString() : '';
-        this.lastCloseCode = code || 1006;
-        if (code === 1006 && !this.lastError) {
-          this.lastError = 'Chiuso (1006) prima di aprire la sessione';
+        const effectiveCode = code || 1006;
+        this.lastCloseCode = effectiveCode;
+        this.connected = false;
+        this.spawned = false;
+
+        if (effectiveCode === 1006) {
+          this.consecutive1006 += 1;
+          if (this.consecutive1006 >= this.maxConsecutive1006) {
+            this.exhausted = true;
+            this.lastError = `Stop automatico dopo ${this.consecutive1006} chiusure 1006 su ${this.targetServerUrl}`;
+            console.warn(`[BotWorker #${this.id}] Raggiunte ${this.consecutive1006} chiusure 1006 consecutive: stop riconnessioni automatiche.`);
+            if (typeof this.onStatsChange === 'function') this.onStatsChange();
+            if (typeof this.onExhausted === 'function') this.onExhausted(this);
+            return;
+          }
+          if (!this.lastError) {
+            this.lastError = `Chiuso (1006) [${this.consecutive1006}/${this.maxConsecutive1006}] prima di aprire la sessione`;
+          }
+        } else {
+          this.consecutive1006 = 0;
         }
+
         if (!this.rateLimited) {
           console.log(`[BotWorker #${this.id}] Chiuso (${code}) ${reasonStr} su ${this.targetServerUrl}`);
         }
-        this.connected = false;
-        this.spawned = false;
         if (typeof this.onStatsChange === 'function') this.onStatsChange();
         this.scheduleReconnect();
       });
@@ -174,7 +197,7 @@ class BotWorker {
   }
 
   respawn() {
-    if (this.destroyed || !this.connected || !this.gameWs || this.gameWs.readyState !== WebSocket.OPEN) return;
+    if (this.destroyed || this.exhausted || !this.connected || !this.gameWs || this.gameWs.readyState !== WebSocket.OPEN) return;
     try {
       this.gameWs.send(buildSpawnPacket(this.botName));
       this.spawned = true;
@@ -182,7 +205,7 @@ class BotWorker {
   }
 
   scheduleReconnect() {
-    if (this.destroyed || !this.targetServerUrl) return;
+    if (this.destroyed || this.exhausted || !this.targetServerUrl) return;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
 
     const multiplier = Math.min(4, Math.max(1, this.consecutive429));
@@ -191,12 +214,12 @@ class BotWorker {
     const delay = baseDelay + jitter;
 
     this.reconnectTimer = setTimeout(() => {
-      if (!this.destroyed && this.targetServerUrl) this.connect();
+      if (!this.destroyed && !this.exhausted && this.targetServerUrl) this.connect();
     }, delay);
   }
 
   moveTo(x, y) {
-    if (this.destroyed || !this.connected || !this.gameWs || this.gameWs.readyState !== WebSocket.OPEN) return;
+    if (this.destroyed || this.exhausted || !this.connected || !this.gameWs || this.gameWs.readyState !== WebSocket.OPEN) return;
     const packet = Buffer.alloc(13);
     packet.writeUInt8(16, 0);
     packet.writeInt32LE(Math.round(x), 1);
@@ -206,12 +229,12 @@ class BotWorker {
   }
 
   split() {
-    if (this.destroyed || !this.connected || !this.gameWs || this.gameWs.readyState !== WebSocket.OPEN) return;
+    if (this.destroyed || this.exhausted || !this.connected || !this.gameWs || this.gameWs.readyState !== WebSocket.OPEN) return;
     this.gameWs.send(Buffer.from([17]));
   }
 
   eject() {
-    if (this.destroyed || !this.connected || !this.gameWs || this.gameWs.readyState !== WebSocket.OPEN) return;
+    if (this.destroyed || this.exhausted || !this.connected || !this.gameWs || this.gameWs.readyState !== WebSocket.OPEN) return;
     this.gameWs.send(Buffer.from([21]));
   }
 
@@ -253,6 +276,7 @@ class BotPoolSession {
     this.onUpdate = onUpdate;
     this.lastTargetX = 0;
     this.lastTargetY = 0;
+    this.autoStopped1006 = false;
   }
 
   clearSpawnTimers() {
@@ -262,8 +286,18 @@ class BotPoolSession {
     this.spawnTimers = [];
   }
 
+  handleWorkerExhausted() {
+    if (this.bots.length > 0 && this.bots.every((b) => b.exhausted)) {
+      this.autoStopped1006 = true;
+      this.clearSpawnTimers();
+      console.log(`[BotPoolSession] Tutti i ${this.bots.length} bot hanno raggiunto il limite di ${CONFIG.maxConsecutive1006} chiusure 1006: loop fermato automaticamente.`);
+      if (typeof this.onUpdate === 'function') this.onUpdate();
+    }
+  }
+
   startBots(count, targetServerUrl, botName) {
     this.stopBots();
+    this.autoStopped1006 = false;
     const safeCount = Math.max(1, Math.min(CONFIG.maxBots, Number(count) || CONFIG.defaultBotCount));
     this.targetServerUrl = String(targetServerUrl || '').trim();
     this.botName = String(botName || CONFIG.defaultBotName).trim().slice(0, 15) || CONFIG.defaultBotName;
@@ -277,13 +311,17 @@ class BotPoolSession {
         this.botName,
         CONFIG.reconnectDelayMs,
         CONFIG.rateLimitBackoffMs,
+        CONFIG.maxConsecutive1006,
         () => {
           if (typeof this.onUpdate === 'function') this.onUpdate();
+        },
+        () => {
+          this.handleWorkerExhausted();
         }
       );
       this.bots.push(bot);
       const timer = setTimeout(() => {
-        if (!bot.destroyed) bot.connect();
+        if (!bot.destroyed && !bot.exhausted && !this.autoStopped1006) bot.connect();
       }, (i - 1) * CONFIG.botSpawnDelayMs);
       this.spawnTimers.push(timer);
     }
@@ -297,13 +335,14 @@ class BotPoolSession {
       bot.destroy();
     }
     this.bots = [];
+    this.autoStopped1006 = false;
     if (typeof this.onUpdate === 'function') this.onUpdate();
   }
 
   updateTarget(x, y) {
     this.lastTargetX = x;
     this.lastTargetY = y;
-    if (this.aiMode === 'hold') return;
+    if (this.aiMode === 'hold' || this.autoStopped1006) return;
 
     for (let i = 0; i < this.bots.length; i++) {
       const bot = this.bots[i];
@@ -318,18 +357,21 @@ class BotPoolSession {
   }
 
   triggerSplit() {
+    if (this.autoStopped1006) return;
     for (const bot of this.bots) {
       bot.split();
     }
   }
 
   triggerEject() {
+    if (this.autoStopped1006) return;
     for (const bot of this.bots) {
       bot.eject();
     }
   }
 
   triggerRespawnAll() {
+    if (this.autoStopped1006) return;
     for (const bot of this.bots) {
       bot.respawn();
     }
@@ -340,12 +382,16 @@ class BotPoolSession {
     const connected = this.bots.filter((b) => b.connected).length;
     const spawned = this.bots.filter((b) => b.spawned).length;
     const rateLimitedCount = this.bots.filter((b) => b.rateLimited).length;
-    const lastErrorBot = this.bots.find((b) => b.lastError);
+    const exhaustedCount = this.bots.filter((b) => b.exhausted).length;
+    const lastErrorBot = [...this.bots].reverse().find((b) => b.lastError) || this.bots.find((b) => b.lastError);
     return {
       total,
       connected,
       spawned,
       rateLimitedCount,
+      exhaustedCount,
+      autoStopped1006: this.autoStopped1006,
+      maxConsecutive1006: CONFIG.maxConsecutive1006,
       maxBots: CONFIG.maxBots,
       aiMode: this.aiMode,
       targetServerUrl: this.targetServerUrl,
@@ -388,6 +434,7 @@ const server = http.createServer((request, response) => {
       maxBots: CONFIG.maxBots,
       botSpawnDelayMs: CONFIG.botSpawnDelayMs,
       rateLimitBackoffMs: CONFIG.rateLimitBackoffMs,
+      maxConsecutive1006: CONFIG.maxConsecutive1006,
       activeClients: activeSessions.size,
       activeBots: getTotalBotsCount()
     });

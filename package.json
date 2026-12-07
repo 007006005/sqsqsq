@@ -1,8 +1,8 @@
 {
   "name": "zero-legend-render",
-  "version": "2.6.0",
+  "version": "2.7.0",
   "type": "module",
-  "description": "Backend Node.js, HTTP handler e HUD controller ZeroTheLegend configurati su Render (https://sqsqsq-t714.onrender.com/ e wss://sqsqsq-t714.onrender.com) con fix crash su BotWorker.destroy() e gestione pulita codice 1006",
+  "description": "Backend Node.js, HTTP handler e HUD controller ZeroTheLegend configurati su Render (https://sqsqsq-t714.onrender.com/ e wss://sqsqsq-t714.onrender.com) con stop automatico dopo N chiusure 1006 consecutive e reset automatico al cambio server/riavvio",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
