@@ -1,0 +1,20 @@
+{
+  "panelTitle": "ZeroTheLegend Bot Backend Panel (Render)",
+  "httpEndpoint": "https://sqsqsq-t714.onrender.com",
+  "wsEndpoint": "wss://sqsqsq-t714.onrender.com",
+  "allowedWsPaths": [
+    "/",
+    "/ws"
+  ],
+  "defaultBotName": "ZeroTheLegend",
+  "defaultBotCount": 15,
+  "maxBots": 50,
+  "defaultAiMode": "follow",
+  "botSpawnDelayMs": 120,
+  "reconnectDelayMs": 3000,
+  "hotkeys": {
+    "split": "KeyE",
+    "eject": "KeyR",
+    "mode": "KeyT"
+  }
+}
