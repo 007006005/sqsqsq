@@ -7,7 +7,7 @@ const RENDER_BASE_URL = 'https://sqsqsq-t714.onrender.com/';
 const DEFAULT_RENDER_HTTP = 'https://sqsqsq-t714.onrender.com';
 const DEFAULT_RENDER_WS = 'wss://sqsqsq-t714.onrender.com';
 const allowedWsPaths = new Set(['/', '/ws']);
-
+ 
 const CONFIG = {
   panelTitle: 'ZeroTheLegend Bot Backend Panel (Render)',
   renderBaseUrl: RENDER_BASE_URL,
